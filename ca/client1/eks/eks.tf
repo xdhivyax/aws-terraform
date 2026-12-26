@@ -7,7 +7,7 @@ module "eks" {
   kubernetes_version = "1.36"
 
   vpc_id     = data.terraform_remote_state.vpc.outputs.vpc_id
-  subnet_ids = data.terraform_remote_state.vpc.outputs.private_subnets
+  subnet_ids = data.terraform_remote_state.vpc.outputs.public_subnets
 
   enable_cluster_creator_admin_permissions = true
 

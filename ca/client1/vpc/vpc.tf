@@ -6,14 +6,12 @@ module "vpc" {
   name = "${local.name}-vpc"
   cidr = "10.20.0.0/16"
 
-  azs             = ["ca-central-1a", "ca-central-1b"]
-  private_subnets = ["10.20.1.0/24", "10.20.2.0/24"]
-  public_subnets  = ["10.20.101.0/24", "10.20.102.0/24"]
+  azs            = ["ca-central-1a", "ca-central-1b"]
+  public_subnets = ["10.20.101.0/24", "10.20.102.0/24"]
 
-  enable_nat_gateway = true
-  single_nat_gateway = true
+  # Nodes run in public subnets and need a public IP to reach AWS APIs
+  map_public_ip_on_launch = true
 
   # Lets the load balancer controller find subnets
-  public_subnet_tags  = { "kubernetes.io/role/elb" = 1 }
-  private_subnet_tags = { "kubernetes.io/role/internal-elb" = 1 }
+  public_subnet_tags = { "kubernetes.io/role/elb" = 1 }
 }
