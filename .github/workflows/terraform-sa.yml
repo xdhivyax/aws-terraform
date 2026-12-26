@@ -1,0 +1,63 @@
+name: terraform-sa
+
+on:
+  pull_request:
+    branches: [main]
+    paths: ["sa/**", ".github/workflows/terraform-sa.yml"]
+  push:
+    branches: [main]
+    paths: ["sa/**", ".github/workflows/terraform-sa.yml"]
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: terraform-sa-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  terraform:
+    runs-on: ubuntu-latest
+    environment: ${{ github.event_name == 'push' && 'sa-production' || '' }}
+    defaults:
+      run:
+        working-directory: sa/client1
+    steps:
+      - uses: actions/checkout@v7
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: arn:aws:iam::211177972090:role/github-actions-terraform
+          aws-region: sa-east-1
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: 1.17.3
+      - run: terraform fmt -check -recursive
+      # Each folder has its own state. The order matters: later folders read earlier ones.
+      - name: Plan and apply each folder
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          # A pull request can only plan a folder once what it depends on is deployed
+          ready() {
+            case "$1" in
+              vpc|s3) true ;;
+              eks) aws s3api head-object --bucket terraform-state-211177972090-sa-east-1 --key sa/client1/vpc/terraform.tfstate >/dev/null 2>&1 ;;
+              *) aws eks describe-cluster --name sa-client1-eks >/dev/null 2>&1 ;;
+            esac
+          }
+
+          for dir in s3 vpc eks aws-load-balancer-controller ebs-csi cluster-autoscaler metrics-server; do
+            echo "::group::$dir"
+            terraform -chdir="$dir" init -input=false
+            terraform -chdir="$dir" validate
+            if [ "$EVENT" = "pull_request" ] && ! ready "$dir"; then
+              echo "::warning::Plan skipped for $dir because its dependency is not deployed"
+            else
+              terraform -chdir="$dir" plan -input=false -out=tfplan
+              if [ "$EVENT" = "push" ]; then
+                terraform -chdir="$dir" apply -input=false tfplan
+              fi
+            fi
+            echo "::endgroup::"
+          done
