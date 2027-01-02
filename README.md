@@ -12,7 +12,8 @@ Destroy in the reverse order. The cluster API endpoint is public and requires IA
 
 Regions: sa (sa-east-1), ca (ca-central-1), eu (eu-west-1). AWS account: 211177972090.
 
-A pull request runs plan (folders whose dependency is not deployed yet are only validated). A merge to main runs apply.
+A pull request runs plan (folders whose dependency is not deployed yet are only validated). A merge to main runs apply for sa and eu.
+For ca, a merge to main runs plan only, one job per folder; apply it with a local run.
 
 ## Setup
 

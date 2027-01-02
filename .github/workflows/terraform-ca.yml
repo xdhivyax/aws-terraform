@@ -17,12 +17,19 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  terraform:
+  # One plan job per folder. Nothing is applied.
+  plan:
+    name: plan (${{ matrix.dir }})
     runs-on: ubuntu-latest
+    # The AWS role trusts pushes only through this environment
     environment: ${{ github.event_name == 'push' && 'ca-production' || '' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        dir: [s3, vpc, eks, aws-load-balancer-controller, ebs-csi, cluster-autoscaler, metrics-server]
     defaults:
       run:
-        working-directory: ca/client1
+        working-directory: ca/client1/${{ matrix.dir }}
     steps:
       - uses: actions/checkout@v7
       - uses: aws-actions/configure-aws-credentials@v6
@@ -32,32 +39,23 @@ jobs:
       - uses: hashicorp/setup-terraform@v4
         with:
           terraform_version: 1.17.3
-      - run: terraform fmt -check -recursive
-      # Each folder has its own state. The order matters: later folders read earlier ones.
-      - name: Plan and apply each folder
+      - run: terraform fmt -check
+      - run: terraform init -input=false
+      - run: terraform validate
+      # A folder can only be planned once what it depends on is deployed
+      - name: Check dependency
+        id: dependency
         env:
-          EVENT: ${{ github.event_name }}
+          DIR: ${{ matrix.dir }}
         run: |
-          # A pull request can only plan a folder once what it depends on is deployed
-          ready() {
-            case "$1" in
-              vpc|s3) true ;;
-              eks) aws s3api head-object --bucket terraform-state-211177972090-ca-central-1 --key ca/client1/vpc/terraform.tfstate >/dev/null 2>&1 ;;
-              *) aws eks describe-cluster --name ca-client1-eks >/dev/null 2>&1 ;;
-            esac
-          }
-
-          for dir in s3 vpc eks aws-load-balancer-controller ebs-csi cluster-autoscaler metrics-server; do
-            echo "::group::$dir"
-            terraform -chdir="$dir" init -input=false
-            terraform -chdir="$dir" validate
-            if [ "$EVENT" = "pull_request" ] && ! ready "$dir"; then
-              echo "::warning::Plan skipped for $dir because its dependency is not deployed"
-            else
-              terraform -chdir="$dir" plan -input=false -out=tfplan
-              if [ "$EVENT" = "push" ]; then
-                terraform -chdir="$dir" apply -input=false tfplan
-              fi
-            fi
-            echo "::endgroup::"
-          done
+          case "$DIR" in
+            vpc|s3) ready=true ;;
+            eks) aws s3api head-object --bucket terraform-state-211177972090-ca-central-1 --key ca/client1/vpc/terraform.tfstate >/dev/null 2>&1 && ready=true || ready=false ;;
+            *) aws eks describe-cluster --name ca-client1-eks >/dev/null 2>&1 && ready=true || ready=false ;;
+          esac
+          echo "ready=$ready" >> "$GITHUB_OUTPUT"
+          if [ "$ready" = false ]; then
+            echo "::warning::Plan skipped for $DIR because its dependency is not deployed"
+          fi
+      - run: terraform plan -input=false
+        if: steps.dependency.outputs.ready == 'true'
